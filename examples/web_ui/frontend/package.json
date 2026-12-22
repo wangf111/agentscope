@@ -12,10 +12,11 @@
 	},
 	"dependencies": {
 		"@agentscope-ai/agentscope": "^0.0.15",
-		"@ricky0123/vad-web": "0.0.31",
 		"@fontsource-variable/geist": "^5.2.8",
 		"@fontsource-variable/geist-mono": "^5.3.0",
+		"@modelcontextprotocol/ext-apps": "^2.2.0",
 		"@monaco-editor/react": "^4.7.0",
+		"@ricky0123/vad-web": "0.0.31",
 		"@shadcn/react": "^0.2.1",
 		"@silurus/ooxml": "0.90.2",
 		"@streamdown/cjk": "^1.0.3",

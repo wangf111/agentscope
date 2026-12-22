@@ -24,6 +24,8 @@ from agentscope.permission import PermissionContext, PermissionMode
 from agentscope.rag import ApproxTokenChunker, QdrantStore
 from agentscope.workspace import WorkspaceBase
 
+from mcp_apps import attach_mcp_apps, build_mcp_apps_middleware_factory
+
 default_mcps = [
     MCPClient(
         name="playwright",
@@ -148,7 +150,9 @@ so anything you want them to see MUST be sent through `TeamSay`.""",
     ],
     # Long-term memory. The default PER_AGENT workspace isolation makes
     # the memory survive across sessions of the same agent.
-    extra_agent_middlewares=longterm_memory_factory,
+    extra_agent_middlewares=build_mcp_apps_middleware_factory(
+        longterm_memory_factory,
+    ),
     extra_middlewares=[
         Middleware(
             CORSMiddleware,
@@ -163,6 +167,7 @@ so anything you want them to see MUST be sent through `TeamSay`.""",
         FeishuChannel,
     ],
 )
+attach_mcp_apps(app)
 
 
 if __name__ == "__main__":

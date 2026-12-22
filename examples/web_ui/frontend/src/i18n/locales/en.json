@@ -1190,5 +1190,9 @@
 		"saving": "Saving...",
 		"save": "Save",
 		"cancel": "Cancel"
+	},
+	"mcpApp": {
+		"title": "MCP App",
+		"loading": "Loading interactive view…"
 	}
 }

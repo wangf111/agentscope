@@ -1190,5 +1190,9 @@
 		"saving": "保存中...",
 		"save": "保存",
 		"cancel": "取消"
+	},
+	"mcpApp": {
+		"title": "MCP 应用",
+		"loading": "正在加载交互界面…"
 	}
 }

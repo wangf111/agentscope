@@ -19,6 +19,7 @@ import type { GitStatus } from '@/api';
 import type { ChatQueueItem } from '@/api/chat';
 import { getBaseUrl, getUserId } from '@/api/client';
 import { ASMessageBubble, SteeringMessageBubble } from '@/components/chat/ASMessageBubble.tsx';
+import { McpAppHost } from '@/mcp-apps/McpAppHost';
 import { ClientToolsMenu } from '@/components/chat/ClientToolsMenu';
 import { ConfirmCard } from '@/components/chat/ConfirmCard.tsx';
 import { ExternalExecutionCard } from '@/components/chat/ExternalExecutionCard.tsx';
@@ -396,6 +397,11 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 												onOpenArtifact={
 													agentId && sessionId ? openArtifact : undefined
 												}
+											/>
+											<McpAppHost
+												message={message}
+												agentId={agentId}
+												sessionId={sessionId}
 											/>
 										</MessageScrollerItem>
 									);
