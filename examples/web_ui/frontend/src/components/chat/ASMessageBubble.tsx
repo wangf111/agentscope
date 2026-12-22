@@ -30,6 +30,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 
 import { ArtifactList } from './artifacts/ArtifactList';
 import type { FileArtifact } from './artifacts/artifacts';
+import { getReplyProgressPhase, shouldAutoExpandThinking } from './replyProgress';
 import { renderToolCall } from './tool-renderers';
 import { countDiffStats, DiffStats, getResultDiff } from './tool-renderers/_shared';
 import type { TFunction, ToolCallWithResult } from './tool-renderers/types';
@@ -520,6 +521,15 @@ function ASMessageBubbleComponent({ message, onOpenArtifact }: MessageBubbleProp
 	);
 
 	const blocks = groupToolCalls(message.content);
+	const visibleBlocks = blocks.filter((block) => block.type !== 'data');
+	const hasReplyBody = visibleBlocks.some(
+		(block) =>
+			block.type === 'thinking' ||
+			block.type === 'text' ||
+			block.type === 'tool_call_group' ||
+			block.type === 'tool_call',
+	);
+	const progressPhase = getReplyProgressPhase(message);
 	const attachments = message.content.filter(
 		(b): b is DataBlock => b.type === 'data' && !b.source.media_type.startsWith('audio/'),
 	);
@@ -539,28 +549,39 @@ function ASMessageBubbleComponent({ message, onOpenArtifact }: MessageBubbleProp
 	return (
 		<Message align={isUser ? 'end' : 'start'} data-role={message.role}>
 			<MessageContent className="gap-1">
-				{blocks
-					.filter((block) => block.type !== 'data')
-					.map((block, index) =>
-						isSteeringHint(block) ? (
-							<SteeringMessageBubble
-								blocks={getHintItems(block)}
-								createdAt={block.created_at}
-								status="steered"
-								key={block.id}
-							/>
-						) : (
-							<Bubble key={index} variant={isUser ? 'muted' : 'ghost'}>
-								<BubbleContent>
-									<ASBlock
-										block={block}
-										showCodeActions={message.role === 'assistant'}
-										messageFinished={!isRunning}
-									/>
-								</BubbleContent>
-							</Bubble>
-						),
-					)}
+				{visibleBlocks.map((block, index) =>
+					isSteeringHint(block) ? (
+						<SteeringMessageBubble
+							blocks={getHintItems(block)}
+							createdAt={block.created_at}
+							status="steered"
+							key={block.id}
+						/>
+					) : (
+						<Bubble key={index} variant={isUser ? 'muted' : 'ghost'}>
+							<BubbleContent>
+								<ASBlock
+									block={block}
+									showCodeActions={message.role === 'assistant'}
+									messageFinished={!isRunning}
+								/>
+							</BubbleContent>
+						</Bubble>
+					),
+				)}
+				{!isUser && progressPhase === 'preparing' && !hasReplyBody && (
+					<Bubble variant="ghost">
+						<BubbleContent>
+							<div
+								className="text-sm text-muted-foreground shimmer"
+								role="status"
+								aria-live="polite"
+							>
+								{t('messageBubble.preparing')}
+							</div>
+						</BubbleContent>
+					</Bubble>
+				)}
 				{message.finished_reason === ReplyFinishedReason.ERROR && (
 					<Alert
 						variant="destructive"
@@ -596,6 +617,9 @@ function ASMessageBubbleComponent({ message, onOpenArtifact }: MessageBubbleProp
 								<Loader2 data-icon="inline-start" className="animate-spin" />
 							) : (
 								<CheckCircle data-icon="inline-start" />
+							)}
+							{progressPhase && (
+								<span>{t(`messageBubble.phase.${progressPhase}`)}</span>
 							)}
 							<span className="tabular-nums tracking-tighter">{elapsedText}</span>
 							{hasUsage && (
@@ -639,21 +663,26 @@ export const ASMessageBubble = memo(ASMessageBubbleComponent);
 function ThinkingBlockView({ block }: { block: ThinkingBlock }) {
 	const { t } = useTranslation();
 	const isRunning = !block.finished_at;
+	const autoExpand = shouldAutoExpandThinking(block);
 
 	// Tick once per second while running so the elapsed time updates live.
 	const [now, setNow] = useState(() => Date.now());
+	const [open, setOpen] = useState(autoExpand);
 	useEffect(() => {
 		if (!isRunning) return;
 		const id = setInterval(() => setNow(Date.now()), 1000);
 		return () => clearInterval(id);
 	}, [isRunning]);
+	useEffect(() => {
+		setOpen(autoExpand);
+	}, [autoExpand]);
 
 	const startMs = new Date(block.created_at).getTime();
 	const endMs = isRunning ? now : new Date(block.finished_at!).getTime();
 	const elapsedSeconds = Math.max(0, (endMs - startMs) / 1000);
 	const elapsedText = formatTime(elapsedSeconds);
 	return (
-		<Collapsible>
+		<Collapsible open={open} onOpenChange={setOpen}>
 			<CollapsibleTrigger asChild>
 				<div
 					className={cn(
@@ -669,17 +698,23 @@ function ThinkingBlockView({ block }: { block: ThinkingBlock }) {
 							{ duration: elapsedText },
 						)}
 					</span>
-					<ChevronRight className="hidden group-hover:flex group-data-[state=open]:flex size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
+					<ChevronRight className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
 				</div>
 			</CollapsibleTrigger>
-			<CollapsibleContent asChild>
-				<Markdown
-					animated
-					isAnimating={isRunning}
+			<CollapsibleContent>
+				<div
 					className="text-muted-foreground bg-muted p-2 rounded text-sm"
+					role={isRunning ? 'status' : undefined}
+					aria-live={isRunning ? 'polite' : undefined}
 				>
-					{block.thinking}
-				</Markdown>
+					{block.thinking ? (
+						<Markdown animated isAnimating={isRunning}>
+							{block.thinking}
+						</Markdown>
+					) : (
+						<span>{t('messageBubble.thinkingLive')}</span>
+					)}
+				</div>
 			</CollapsibleContent>
 		</Collapsible>
 	);

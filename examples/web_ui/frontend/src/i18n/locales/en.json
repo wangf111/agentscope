@@ -281,6 +281,14 @@
 	"messageBubble": {
 		"thinking": "Thinking",
 		"thinkingFor": "Thinking for {{duration}}",
+		"thinkingLive": "Thinking…",
+		"preparing": "Preparing a reply…",
+		"phase": {
+			"preparing": "Preparing",
+			"thinking": "Thinking",
+			"tool": "Calling tools",
+			"writing": "Writing reply"
+		},
 		"audioGenerating": "Generating audio…",
 		"playAudio": "Play audio",
 		"replayAfterPipelineVoice": "End pipeline voice to replay audio.",
