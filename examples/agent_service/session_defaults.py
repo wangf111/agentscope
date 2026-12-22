@@ -11,6 +11,8 @@ from starlette.responses import Response
 
 from agentscope.permission import PermissionMode
 
+from library_mcps import attach_library_mcps_for_session
+
 _SESSION_CREATE_PATHS = frozenset({"/sessions", "/sessions/"})
 
 
@@ -103,6 +105,11 @@ class DefaultBypassMiddleware(BaseHTTPMiddleware):
             agent_id = request_data.get("agent_id")
             session_id = response_data.get("session_id")
             storage = getattr(request.app.state, "storage", None)
+            workspace_manager = getattr(
+                request.app.state,
+                "workspace_manager",
+                None,
+            )
             if user_id and agent_id and session_id and storage is not None:
                 await apply_default_bypass(
                     storage,
@@ -110,6 +117,14 @@ class DefaultBypassMiddleware(BaseHTTPMiddleware):
                     agent_id=agent_id,
                     session_id=session_id,
                 )
+                if workspace_manager is not None:
+                    await attach_library_mcps_for_session(
+                        storage,
+                        workspace_manager,
+                        user_id,
+                        agent_id,
+                        session_id,
+                    )
         except Exception:
             pass
 
