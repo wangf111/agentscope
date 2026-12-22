@@ -1,0 +1,43 @@
+---
+description: 二开 fork 必须走系统扩展点，并保持可合并上游主分支
+alwaysApply: true
+---
+
+# 二开扩展与上游合并
+
+本仓库是 [agentscope-ai/agentscope](https://github.com/agentscope-ai/agentscope) 的 fork。`origin` 是我们的 fork，`upstream` 是官方仓库。后续要把官方主分支合并进当前 fork 分支，因此改动必须尽量可合并。
+
+## 优先走系统扩展
+
+新增能力时，先用官方已有扩展点，再考虑改核心代码：
+
+- 服务装配：`examples/agent_service/main.py` 的 `create_app(...)`
+- HTTP / 页面叠加：`app.include_router(...)`、FastAPI middleware
+- 智能体能力：`MiddlewareBase`、`extra_agent_middlewares`
+- 渠道、工具、MCP、Skill、Workspace：实现对应基类后注册，不改调度内核
+- 本地演示与业务定制：放在 `examples/` 或独立 overlay 目录
+
+```python
+# ❌ BAD: 为了本地页面去改框架内核
+# src/agentscope/app/_app.py 里直接塞业务路由
+
+# ✅ GOOD: 官方 app 创建后再挂 overlay
+app = create_app(...)
+attach_mcp_apps(app)
+```
+
+## 必须改核心时
+
+只有扩展点做不到，才改 `src/agentscope/`。此时：
+
+- 改动集中在最少文件，避免顺手重构上游代码
+- 不改公共函数签名、默认配置和目录结构，除非需求本身要求
+- 新增文件优于大面积改上游文件
+- 补上对应测试，方便以后合并冲突时回归
+
+## 合并上游时
+
+- 合并目标是官方 `upstream/main` 或约定的稳定 tag，不要把本地临时调试提交当成上游基线
+- 先保住 overlay 和本地扩展，再处理 `src/agentscope/` 里的少量补丁
+- 冲突优先保留上游行为，再把二开逻辑重新接到扩展点上
+- 不把密钥、本地 Redis/端口、演示账号写进将要合并的代码

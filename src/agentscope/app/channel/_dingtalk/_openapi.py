@@ -310,6 +310,38 @@ class _DingTalkOpenAPI:
             {"title": "AgentScope", "text": text},
         )
 
+    async def send_action_card(
+        self,
+        chat_id: str,
+        text: str,
+        url: str,
+    ) -> bool:
+        """Send a wide ActionCard reply with one jump button.
+
+        Args:
+            chat_id (`str`): ``group:<openConversationId>`` or
+                ``user:<staffId>``.
+            text (`str`): Markdown body shown on the card.
+            url (`str`): Destination opened by the card button.
+
+        Returns:
+            `bool`: Whether DingTalk accepted the message.
+        """
+        title = next(
+            (line.strip() for line in text.splitlines() if line.strip()),
+            "详情",
+        )
+        return await self._send_message(
+            chat_id,
+            "sampleActionCard",
+            {
+                "title": title[:40],
+                "text": text,
+                "singleTitle": "打开链接",
+                "singleURL": url,
+            },
+        )
+
     async def create_approval_card(
         self,
         chat_id: str,
@@ -353,6 +385,7 @@ class _DingTalkOpenAPI:
         chat_id: str,
         template_id: str,
         content_key: str,
+        content: str = "",
     ) -> str | None:
         """Create and deliver an AI streaming card.
 
@@ -360,6 +393,7 @@ class _DingTalkOpenAPI:
             chat_id (`str`): Encoded DingTalk user or group target.
             template_id (`str`): AI Card template identifier.
             content_key (`str`): Template streaming-component variable key.
+            content (`str`): Initial Markdown shown on the card.
 
         Returns:
             `str | None`: Outbound tracking id, or ``None`` on failure.
@@ -367,7 +401,45 @@ class _DingTalkOpenAPI:
         return await self._create_and_deliver_card(
             chat_id,
             template_id,
-            {content_key: ""},
+            {content_key: content},
+        )
+
+    async def probe_streaming_updates(
+        self,
+        template_id: str,
+        content_key: str,
+    ) -> bool:
+        """Return whether this app can write AI card streaming updates.
+
+        The probe creates an undelivered card instance, so a missing
+        ``Card.Streaming.Write`` permission does not leave an empty card
+        in the chat.
+        """
+        token = await self._access_token()
+        if token is None:
+            return False
+        out_track_id = uuid4().hex
+        created = await self._request(
+            "POST",
+            f"{_API}/card/instances",
+            token,
+            {
+                "cardTemplateId": template_id,
+                "outTrackId": out_track_id,
+                "cardData": {"cardParamMap": {content_key: ""}},
+                "callbackType": "STREAM",
+                "imGroupOpenSpaceModel": {"supportForward": False},
+                "imRobotOpenSpaceModel": {"supportForward": False},
+            },
+            "card streaming probe",
+        )
+        if not created:
+            return False
+        return await self.stream_card(
+            out_track_id,
+            content_key,
+            " ",
+            finalize=True,
         )
 
     async def stream_card(

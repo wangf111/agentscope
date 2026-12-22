@@ -53,6 +53,7 @@ from ._card import (
     _parse_card_callback,
     _resolved_card_data,
 )
+from ._markdown import first_http_url, format_dingtalk_markdown
 from ._openapi import _DingTalkOpenAPI
 
 if TYPE_CHECKING:
@@ -204,6 +205,9 @@ class DingTalkChannel(ChannelBase):
             | None
         ) = None
         self._chat_names: dict[str, str] = {}
+        # None until the first streaming update; False after DingTalk
+        # rejects streaming so later replies can still go out as cards.
+        self._streaming_updates_supported: bool | None = None
 
     @property
     def channel_id(self) -> str:
@@ -323,6 +327,8 @@ class DingTalkChannel(ChannelBase):
         stream_ref: str | None = None
         stream_failed = False
         last_stream_update = 0.0
+        if self.capabilities.streaming:
+            await self._ensure_streaming_support()
         async for raw in events:
             agent_event = _EVENT_ADAPTER.validate_python(raw)
             if isinstance(agent_event, RequireUserConfirmEvent):
@@ -345,6 +351,7 @@ class DingTalkChannel(ChannelBase):
 
             if (
                 not self.capabilities.streaming
+                or self._streaming_updates_supported is False
                 or stream_failed
                 or reply is None
                 or not self._has_streaming_text(reply)
@@ -355,15 +362,20 @@ class DingTalkChannel(ChannelBase):
                 show_thinking=self._config.show_thinking,
                 show_tool_process=self._config.show_tool_process,
             )
-            text = "".join(
-                block.text
-                for block in rendered
-                if isinstance(block, TextBlock)
+            text = format_dingtalk_markdown(
+                "".join(
+                    block.text
+                    for block in rendered
+                    if isinstance(block, TextBlock)
+                ),
             )
             if not text:
                 continue
             if stream_ref is None:
-                stream_ref = await self._open_streaming_card(event.chat_id)
+                stream_ref = await self._open_streaming_card(
+                    event.chat_id,
+                    text,
+                )
                 if stream_ref is None:
                     stream_failed = True
                     continue
@@ -375,24 +387,31 @@ class DingTalkChannel(ChannelBase):
                     text,
                 ):
                     stream_failed = True
+                    self._streaming_updates_supported = False
 
         blocks = self._render(
             reply,
             show_thinking=self._config.show_thinking,
             show_tool_process=self._config.show_tool_process,
         )
-        text = "".join(
-            block.text for block in blocks if isinstance(block, TextBlock)
+        text = format_dingtalk_markdown(
+            "".join(
+                block.text for block in blocks if isinstance(block, TextBlock)
+            ),
         )
         streamed = await self._finish_streaming_card(stream_ref, text)
+        if (
+            text
+            and not streamed
+            and stream_ref is None
+            and self.capabilities.streaming
+            and self._streaming_updates_supported is not False
+        ):
+            streamed = await self._deliver_finished_card(event.chat_id, text)
+        if text and not streamed:
+            await self._send_visible_reply(event.chat_id, text)
         for block in blocks:
-            if isinstance(block, TextBlock):
-                if streamed:
-                    continue
-                for part in self._split_long_message(block.text):
-                    if part:
-                        await self._api().send_text(event.chat_id, part)
-            elif isinstance(block, DataBlock):
+            if isinstance(block, DataBlock):
                 await self._send_data(event.chat_id, block)
         if confirm is not None:
             await self._present_confirm(
@@ -426,13 +445,47 @@ class DingTalkChannel(ChannelBase):
                 return True
         return False
 
-    async def _open_streaming_card(self, chat_id: str) -> str | None:
+    async def _ensure_streaming_support(self) -> None:
+        """Detect missing streaming permission before a card is delivered."""
+        if self._streaming_updates_supported is not None:
+            return
+        probe = getattr(self._api(), "probe_streaming_updates", None)
+        if not callable(probe):
+            return
+        self._streaming_updates_supported = bool(
+            await probe(
+                self._config.streaming_card_template_id,
+                self._config.streaming_card_key,
+            ),
+        )
+
+    async def _open_streaming_card(
+        self,
+        chat_id: str,
+        text: str = "",
+    ) -> str | None:
         """Create and deliver a configured AI streaming card."""
         return await self._api().create_streaming_card(
             chat_id,
             self._config.streaming_card_template_id,
             self._config.streaming_card_key,
+            text,
         )
+
+    async def _deliver_finished_card(self, chat_id: str, text: str) -> bool:
+        """Deliver a completed reply as one AI card."""
+        track = await self._open_streaming_card(chat_id, text)
+        return track is not None
+
+    async def _send_visible_reply(self, chat_id: str, text: str) -> None:
+        """Send a finished reply as a wide card when a link is available."""
+        url = first_http_url(text)
+        send_card = getattr(self._api(), "send_action_card", None)
+        if url and callable(send_card) and await send_card(chat_id, text, url):
+            return
+        for part in self._split_long_message(text):
+            if part:
+                await self._api().send_text(chat_id, part)
 
     async def _update_streaming_card(
         self,
@@ -464,14 +517,23 @@ class DingTalkChannel(ChannelBase):
             text,
             finalize=True,
         )
-        if not updated:
-            await self._update_streaming_card(
-                out_track_id,
-                _STREAM_FALLBACK_NOTICE,
-                finalize=True,
-                is_error=True,
-            )
-        return updated
+        if updated:
+            self._streaming_updates_supported = True
+            return True
+        self._streaming_updates_supported = False
+        filled = await self._api().update_approval_card(
+            out_track_id,
+            {self._config.streaming_card_key: text},
+        )
+        if filled:
+            return True
+        await self._update_streaming_card(
+            out_track_id,
+            _STREAM_FALLBACK_NOTICE,
+            finalize=True,
+            is_error=True,
+        )
+        return False
 
     async def chat_kind(self, chat_id: str) -> ChatKind | None:
         """Return the audience kind encoded in a DingTalk chat id.
@@ -699,7 +761,12 @@ class DingTalkChannel(ChannelBase):
         Returns:
             `bool`: Whether DingTalk accepted the message.
         """
-        return await self._api().send_text(target, text)
+        formatted = format_dingtalk_markdown(text)
+        url = first_http_url(formatted)
+        send_card = getattr(self._api(), "send_action_card", None)
+        if url and callable(send_card):
+            return await send_card(target, formatted, url)
+        return await self._api().send_text(target, formatted)
 
     async def send_file_to(
         self,

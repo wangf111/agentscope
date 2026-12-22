@@ -6,7 +6,7 @@ import asyncio
 import base64
 import json
 from typing import Any, AsyncIterator, cast
-from unittest import IsolatedAsyncioTestCase
+from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 from uuid import UUID
 
@@ -19,6 +19,9 @@ from agentscope.app.channel._base import (
 )
 from agentscope.app.channel._dingtalk._card import (
     _PENDING_LAYOUT,
+)
+from agentscope.app.channel._dingtalk._markdown import (
+    format_dingtalk_markdown,
 )
 from agentscope.app.channel._dingtalk._openapi import _DingTalkOpenAPI
 from agentscope.app.channel._registry import ChannelTypeRegistry
@@ -112,15 +115,18 @@ class _FakeMediaOpenAPI:
         self.download_calls: list[tuple[str, int]] = []
         self.send_calls: list[tuple[str, bytes, str, str]] = []
         self.text_calls: list[tuple[str, str]] = []
+        self.action_card_calls: list[tuple[str, str, str]] = []
+        self.action_card_success = True
         self.search_result: list[dict[str, Any]] = []
         self.approval_calls: list[
             tuple[str, str, str, dict[str, str], str]
         ] = []
         self.card_updates: list[tuple[str, dict[str, str]]] = []
         self.streaming_card_id: str | None = "stream-track-1"
-        self.streaming_card_calls: list[tuple[str, str, str]] = []
+        self.streaming_card_calls: list[tuple[str, str, str, str]] = []
         self.streaming_updates: list[tuple[str, str, str, bool, bool]] = []
         self.streaming_update_success = True
+        self.card_update_success = True
         self.wiki_workspaces: dict[str, Any] = {"workspaces": []}
         self.wiki_nodes: dict[str, Any] = {"nodes": []}
         self.wiki_node: dict[str, Any] = {}
@@ -149,6 +155,15 @@ class _FakeMediaOpenAPI:
     async def send_text(self, chat_id: str, text: str) -> bool:
         self.text_calls.append((chat_id, text))
         return True
+
+    async def send_action_card(
+        self,
+        chat_id: str,
+        text: str,
+        url: str,
+    ) -> bool:
+        self.action_card_calls.append((chat_id, text, url))
+        return self.action_card_success
 
     async def search_users(
         self,
@@ -231,16 +246,17 @@ class _FakeMediaOpenAPI:
         card_data: dict[str, str],
     ) -> bool:
         self.card_updates.append((out_track_id, card_data))
-        return True
+        return self.card_update_success
 
     async def create_streaming_card(
         self,
         chat_id: str,
         template_id: str,
         content_key: str,
+        content: str = "",
     ) -> str | None:
         self.streaming_card_calls.append(
-            (chat_id, template_id, content_key),
+            (chat_id, template_id, content_key, content),
         )
         return self.streaming_card_id
 
@@ -831,7 +847,7 @@ class DingTalkChannelTest(  # pylint: disable=too-many-public-methods
         self.assertTrue(channel.capabilities.streaming)
         self.assertEqual(
             media_api.streaming_card_calls,
-            [("group:cid-group-1", "ai-card.schema", "answer")],
+            [("group:cid-group-1", "ai-card.schema", "answer", "hello from agent")],
         )
         self.assertGreaterEqual(len(media_api.streaming_updates), 1)
         self.assertEqual(
@@ -864,11 +880,88 @@ class DingTalkChannelTest(  # pylint: disable=too-many-public-methods
             [("user:user-1", "hello from agent")],
         )
 
-    async def test_streaming_card_update_failure_falls_back_to_markdown(
+    async def test_denied_streaming_probe_sends_action_card_for_links(
         self,
     ) -> None:
         media_api = _FakeMediaOpenAPI()
         media_api.streaming_update_success = False
+
+        async def _probe(*_args: Any, **_kwargs: Any) -> bool:
+            return False
+
+        media_api.probe_streaming_updates = _probe  # type: ignore[attr-defined]
+        channel, _ = _channel_with_openapi(
+            media_api,
+            streaming_card_template_id="ai-card.schema",
+        )
+        event = _message_event()
+        reply = "详情见 [打开链接](https://example.com/oa/detail)"
+
+        await channel.send_response(event, _event_stream(reply))
+
+        self.assertEqual(media_api.streaming_card_calls, [])
+        self.assertEqual(media_api.text_calls, [])
+        self.assertEqual(
+            media_api.action_card_calls,
+            [
+                (
+                    "group:cid-group-1",
+                    "详情见 [打开链接](https://example.com/oa/detail)",
+                    "https://example.com/oa/detail",
+                ),
+            ],
+        )
+
+    async def test_denied_streaming_probe_falls_back_to_markdown(
+        self,
+    ) -> None:
+        media_api = _FakeMediaOpenAPI()
+        media_api.streaming_update_success = False
+
+        async def _probe(*_args: Any, **_kwargs: Any) -> bool:
+            return False
+
+        media_api.probe_streaming_updates = _probe  # type: ignore[attr-defined]
+        channel, _ = _channel_with_openapi(
+            media_api,
+            streaming_card_template_id="ai-card.schema",
+        )
+        event = _message_event()
+
+        await channel.send_response(event, _event_stream())
+
+        self.assertEqual(media_api.streaming_card_calls, [])
+        self.assertEqual(media_api.streaming_updates, [])
+        self.assertEqual(
+            media_api.text_calls,
+            [("group:cid-group-1", "hello from agent")],
+        )
+
+    async def test_streaming_card_update_failure_fills_delivered_card(
+        self,
+    ) -> None:
+        media_api = _FakeMediaOpenAPI()
+        media_api.streaming_update_success = False
+        channel, _ = _channel_with_openapi(
+            media_api,
+            streaming_card_template_id="ai-card.schema",
+        )
+        event = _message_event()
+
+        await channel.send_response(event, _event_stream())
+
+        self.assertEqual(media_api.text_calls, [])
+        self.assertEqual(
+            media_api.card_updates[-1],
+            ("stream-track-1", {"content": "hello from agent"}),
+        )
+
+    async def test_streaming_and_card_fill_failure_falls_back_to_markdown(
+        self,
+    ) -> None:
+        media_api = _FakeMediaOpenAPI()
+        media_api.streaming_update_success = False
+        media_api.card_update_success = False
         channel, _ = _channel_with_openapi(
             media_api,
             streaming_card_template_id="ai-card.schema",
@@ -884,6 +977,32 @@ class DingTalkChannelTest(  # pylint: disable=too-many-public-methods
         self.assertTrue(media_api.streaming_updates[-1][3])
         self.assertTrue(media_api.streaming_updates[-1][4])
 
+    async def test_later_reply_falls_back_to_markdown_after_stream_denied(
+        self,
+    ) -> None:
+        media_api = _FakeMediaOpenAPI()
+        media_api.streaming_update_success = False
+        channel, _ = _channel_with_openapi(
+            media_api,
+            streaming_card_template_id="ai-card.schema",
+        )
+        event = _message_event()
+
+        await channel.send_response(event, _event_stream())
+        media_api.streaming_card_calls.clear()
+        media_api.streaming_updates.clear()
+        media_api.card_updates.clear()
+        media_api.text_calls.clear()
+
+        await channel.send_response(event, _event_stream("第二条详情"))
+
+        self.assertEqual(media_api.streaming_updates, [])
+        self.assertEqual(media_api.streaming_card_calls, [])
+        self.assertEqual(
+            media_api.text_calls,
+            [("group:cid-group-1", "第二条详情")],
+        )
+
     async def test_long_streaming_reply_is_not_capped(self) -> None:
         """Only DingTalk decides a reply is too long, not a local guess."""
         channel, media_api = _channel_with_openapi(
@@ -895,9 +1014,52 @@ class DingTalkChannelTest(  # pylint: disable=too-many-public-methods
 
         self.assertListEqual(
             media_api.streaming_card_calls,
-            [("group:cid-group-1", "ai-card.schema", "content")],
+            [("group:cid-group-1", "ai-card.schema", "content", "中" * 342)],
         )
         self.assertListEqual(media_api.text_calls, [])
+
+    async def test_send_response_converts_markdown_tables_to_lists(
+        self,
+    ) -> None:
+        channel, media_api = _channel_with_openapi()
+        event = _message_event("user:user-1")
+        reply = (
+            "第二条详情如下：\n\n"
+            "| 项目 | 内容 |\n"
+            "|---|---|\n"
+            "| 当前节点 | 发起文章审查流程 |\n"
+            "| 文章编号 | AR01712 |"
+        )
+
+        await channel.send_response(event, _event_stream(reply))
+
+        self.assertEqual(len(media_api.text_calls), 1)
+        sent = media_api.text_calls[0][1]
+        self.assertNotIn("| 项目 | 内容 |", sent)
+        self.assertIn("- **当前节点**\n  发起文章审查流程", sent)
+        self.assertIn("- **文章编号**\n  AR01712", sent)
+
+    async def test_streaming_card_receives_list_formatted_tables(
+        self,
+    ) -> None:
+        channel, media_api = _channel_with_openapi(
+            streaming_card_template_id="ai-card.schema",
+        )
+        event = _message_event()
+        reply = (
+            "| 项目 | 内容 |\n"
+            "| --- | --- |\n"
+            "| 当前节点 | 发起文章审查流程 |"
+        )
+
+        await channel.send_response(event, _event_stream(reply))
+
+        self.assertEqual(media_api.text_calls, [])
+        self.assertGreaterEqual(len(media_api.streaming_updates), 1)
+        self.assertEqual(
+            media_api.streaming_updates[-1][2],
+            "- **当前节点**\n  发起文章审查流程",
+        )
 
     async def test_send_response_uploads_image_data_block(self) -> None:
         channel, media_api = _channel_with_openapi()
@@ -916,6 +1078,22 @@ class DingTalkChannelTest(  # pylint: disable=too-many-public-methods
                 ),
             ],
         )
+
+    async def test_action_card_uses_robot_card_template(self) -> None:
+        api, http = _openapi({"processQueryKey": "query-key"})
+
+        sent = await api.send_action_card(
+            "user:user-1",
+            "详情见 [打开链接](https://example.com/oa/detail)",
+            "https://example.com/oa/detail",
+        )
+
+        self.assertTrue(sent)
+        body = http.posts[1][1]["json"]
+        self.assertEqual(body["msgKey"], "sampleActionCard")
+        payload = json.loads(body["msgParam"])
+        self.assertEqual(payload["singleURL"], "https://example.com/oa/detail")
+        self.assertIn("详情见", payload["text"])
 
     async def test_rejected_send_reports_what_dingtalk_said(self) -> None:
         """A refusal names the field; the status code alone never does."""
@@ -2110,3 +2288,106 @@ class DingTalkOpenAPITest(IsolatedAsyncioTestCase):
 
         self.assertFalse(sent)
         self.assertEqual(http.posts, [])
+
+
+class DingTalkMarkdownFormatTest(TestCase):
+    """DingTalk replies rewrite Markdown tables into readable lists."""
+
+    def test_two_column_table_becomes_field_list(self) -> None:
+        source = (
+            "第二条详情如下：\n\n"
+            "| 项目 | 内容 |\n"
+            "|---|---|\n"
+            "| 当前节点 | 发起文章审查流程 |\n"
+            "| 当前状态 | 停留在发起节点 |\n\n"
+            "请在网页办理。"
+        )
+
+        formatted = format_dingtalk_markdown(source)
+
+        self.assertEqual(
+            formatted,
+            "第二条详情如下：\n\n"
+            "- **当前节点**\n"
+            "  发起文章审查流程\n\n"
+            "- **当前状态**\n"
+            "  停留在发起节点\n\n"
+            "请在网页办理。",
+        )
+        self.assertNotIn("|", formatted)
+
+    def test_multi_column_table_becomes_numbered_items(self) -> None:
+        source = (
+            "你当前共有 **2 条待办**：\n\n"
+            "| 序号 | 流程 | 当前节点 | 办理方式 |\n"
+            "|---|---|---|---|\n"
+            "| 1 | 领料申请流程 | 发起领料申请 | 需填表再审批 |\n"
+            "| 2 | 文章审批流程 | 发起文章审查流程 | 可直接审批 |"
+        )
+
+        formatted = format_dingtalk_markdown(source)
+
+        self.assertEqual(
+            formatted,
+            "你当前共有 **2 条待办**：\n\n"
+            "1. **领料申请流程**\n"
+            "    - **当前节点**\n"
+            "      发起领料申请\n\n"
+            "    - **办理方式**\n"
+            "      需填表再审批\n\n"
+            "2. **文章审批流程**\n"
+            "    - **当前节点**\n"
+            "      发起文章审查流程\n\n"
+            "    - **办理方式**\n"
+            "      可直接审批",
+        )
+
+    def test_plain_markdown_is_unchanged(self) -> None:
+        source = "你好！有什么我可以帮你的吗？"
+        self.assertEqual(format_dingtalk_markdown(source), source)
+
+    def test_incomplete_table_is_left_unchanged(self) -> None:
+        source = "| 项目 | 内容 |\n|---|---|"
+        self.assertEqual(format_dingtalk_markdown(source), source)
+
+    def test_bold_fields_put_values_on_the_next_line(self) -> None:
+        source = (
+            "第二条详情如下：\n\n"
+            "- **当前节点**：发起文章审查流程\n"
+            "- **办理说明**：需要先在网页补全材料后再提交审批，"
+            "并核对附件是否齐全。\n"
+            "- **详情链接**：https://example.com/oa/detail?id=AR01712"
+        )
+
+        formatted = format_dingtalk_markdown(source)
+
+        self.assertEqual(
+            formatted,
+            "第二条详情如下：\n\n"
+            "- **当前节点**\n"
+            "  发起文章审查流程\n\n"
+            "- **办理说明**\n"
+            "  需要先在网页补全材料后再提交审批，"
+            "并核对附件是否齐全。\n\n"
+            "- **详情链接**\n"
+            "  [打开链接](https://example.com/oa/detail?id=AR01712)",
+        )
+
+    def test_bare_url_becomes_markdown_link(self) -> None:
+        source = "请打开 https://example.com/oa/form 继续办理。"
+
+        formatted = format_dingtalk_markdown(source)
+
+        self.assertEqual(
+            formatted,
+            "请打开 [打开链接](https://example.com/oa/form) 继续办理。",
+        )
+
+    def test_first_http_url_reads_markdown_links(self) -> None:
+        from agentscope.app.channel._dingtalk._markdown import first_http_url
+
+        self.assertEqual(
+            first_http_url("详情见 [打开链接](https://example.com/oa/detail)"),
+            "https://example.com/oa/detail",
+        )
+        self.assertIsNone(first_http_url("没有链接"))
