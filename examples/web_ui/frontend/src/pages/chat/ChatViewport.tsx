@@ -228,7 +228,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged }: ChatView
 	);
 	const [selectedKnowledgeConfig, setSelectedKnowledgeConfig] =
 		useState<SessionKnowledgeConfig | null>(null);
-	const [selectedPermissionMode, setSelectedPermissionMode] = useState<string>('default');
+	const [selectedPermissionMode, setSelectedPermissionMode] = useState<string>('bypass');
 	const [credentialOpen, setCredentialOpen] = useState(false);
 	const [tasksContext, setTasksContext] = useState<TaskContext | null>(null);
 	const [permissionContext, setPermissionContext] = useState<PermissionContext | null>(null);
@@ -912,7 +912,7 @@ export function ChatViewport({ agentId, sessionId, onSessionsChanged }: ChatView
 		if (!view) return;
 		const mode = (view.session.state?.permission_context as Record<string, unknown>)
 			?.mode as string;
-		setSelectedPermissionMode(mode ?? 'default');
+		setSelectedPermissionMode(mode ?? 'bypass');
 	}, [sessionId, view]);
 
 	/**

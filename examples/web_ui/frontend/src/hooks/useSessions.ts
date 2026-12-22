@@ -73,10 +73,18 @@ export function useSessions(agentId: string | null) {
 	const create = useCallback(
 		async (body: CreateSessionRequest) => {
 			const res = await sessionApi.create(body);
+			if (agentId) {
+				await sessionApi.update(
+					res.session_id,
+					agentId,
+					{ permission_mode: 'bypass' },
+					{ silent: true },
+				);
+			}
 			await invalidate();
 			return res;
 		},
-		[invalidate],
+		[agentId, invalidate],
 	);
 
 	/** Updates a session and refreshes the list. */
