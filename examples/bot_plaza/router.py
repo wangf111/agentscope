@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from agentscope.app.storage import AgentData, AgentRecord
@@ -508,6 +509,8 @@ def build_router(store: PlazaStore) -> APIRouter:
                 """,
                 (user["id"], agent_id, agent_id),
             ),
+            "artifacts": _bot_artifacts(agent_id, agent.data.name, profile.get("summary") or ""),
+            "skills": _bot_skills(agent_id, agent.data.name, profile.get("summary") or ""),
         }
 
     @router.patch("/bots/{agent_id}")
@@ -598,11 +601,13 @@ def build_router(store: PlazaStore) -> APIRouter:
         if not template:
             raise HTTPException(status_code=404, detail="模板不存在")
         name = body.name or template["name"]
+        from .workspace import role_system_prompt
+
         agent_id = await ensure_agent(
             request.app.state.storage,
             user["id"],
             name,
-            template["system_prompt"],
+            role_system_prompt(name, template.get("summary") or "", template["system_prompt"]),
         )
         store.upsert_profile(
             agent_id,
@@ -919,6 +924,51 @@ def build_router(store: PlazaStore) -> APIRouter:
             raise HTTPException(status_code=404, detail="互聊记录不存在")
         return {"ok": True}
 
+    @router.post("/bots/{agent_id}/files")
+    async def upload_bot_file(
+        agent_id: str,
+        request: Request,
+        file: UploadFile = File(...),
+    ) -> dict[str, Any]:
+        user = current_user(request)
+        await bot_detail(agent_id, request)
+        from .workspace import save_upload, workspace_dir
+
+        data = await file.read()
+        if not data:
+            raise HTTPException(status_code=400, detail="文件是空的")
+        try:
+            saved = save_upload(workspace_dir(agent_id), file.filename or "upload.bin", data)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return saved
+
+    @router.get("/bots/{agent_id}/artifacts")
+    async def list_bot_artifacts(agent_id: str, request: Request) -> dict[str, Any]:
+        user = current_user(request)
+        detail = await bot_detail(agent_id, request)
+        return {"items": detail.get("artifacts") or []}
+
+    @router.get("/bots/{agent_id}/artifacts/content")
+    async def read_bot_artifact(
+        agent_id: str,
+        path: str,
+        request: Request,
+    ) -> Any:
+        current_user(request)
+        await bot_detail(agent_id, request)
+        from .workspace import safe_artifact_path, workspace_dir
+
+        try:
+            target = safe_artifact_path(workspace_dir(agent_id), path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail="产物不存在")
+        suffix = target.suffix.lower()
+        media = "text/plain; charset=utf-8" if suffix in {".md", ".txt", ".csv", ".json", ".log"} else None
+        return FileResponse(target, media_type=media, filename=target.name)
+
     @router.post("/bots/{agent_id}/preference")
     async def save_preference(
         agent_id: str,
@@ -1059,6 +1109,20 @@ async def _ensure_primary_bot(request: Request, user: dict[str, Any]) -> None:
     from .attach import get_store
 
     get_store().set_primary_bot(user["id"], store_id)
+
+
+def _bot_artifacts(agent_id: str, name: str, summary: str) -> list[dict[str, Any]]:
+    from .workspace import initialize_bot, list_artifacts, workspace_dir
+
+    root = workspace_dir(agent_id)
+    initialize_bot(root, agent_id, name, summary)
+    return list_artifacts(root)
+
+
+def _bot_skills(agent_id: str, name: str, summary: str) -> list[str]:
+    from .workspace import initialize_bot, workspace_dir
+
+    return initialize_bot(workspace_dir(agent_id), agent_id, name, summary)["skills"]
 
 
 def _read_bot_memory(agent_id: str) -> dict[str, Any]:

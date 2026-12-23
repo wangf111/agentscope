@@ -307,6 +307,18 @@ img { display: block; }
 .handoff-title .avatar { width: 22px; height: 22px; font-size: 12px; }
 .handoff-reply { margin-top: 8px; white-space: pre-wrap; }
 .mention-menu { bottom: 48px; }
+.upload-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px; }
+.artifact-preview { margin-top: 12px; }
+.artifact-preview pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #f6f7f9;
+  border-radius: 12px;
+  padding: 10px 12px;
+  max-height: 280px;
+  overflow: auto;
+}
+.composer { flex-wrap: wrap; }
 .pick-item { display: flex; align-items: center; gap: 8px; }
 .conv-list { overflow: auto; padding: 0 10px 10px; flex: 1; min-height: 0; }
 .conv {

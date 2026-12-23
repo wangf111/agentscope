@@ -81,6 +81,26 @@ export const api = {
       body: JSON.stringify({ decision }),
     }),
   bot: (agentId: string) => request<any>(`/bot-plaza/bots/${agentId}`),
+  uploadBotFile: async (agentId: string, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    const headers = new Headers();
+    const token = getToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const response = await fetch(`/bot-plaza/bots/${agentId}/files`, {
+      method: "POST",
+      headers,
+      body,
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(readErrorMessage(text) || `HTTP ${response.status}`);
+    }
+    return (await response.json()) as { name: string; path: string; size: number };
+  },
+  artifacts: (agentId: string) => request<any>(`/bot-plaza/bots/${agentId}/artifacts`),
+  artifactUrl: (agentId: string, path: string) =>
+    `/bot-plaza/bots/${agentId}/artifacts/content?path=${encodeURIComponent(path)}`,
   touchBotInbox: (agentId: string) =>
     request(`/bot-plaza/bots/${agentId}/inbox`, { method: "POST" }),
   updateBot: (agentId: string, body: Record<string, string>) =>

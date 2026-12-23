@@ -451,6 +451,7 @@ function BotChat({
   const [plusOpen, setPlusOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+  const [uploads, setUploads] = useState<Array<{ name: string; path: string }>>([]);
   const sessionRef = useRef("");
   const runningRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -559,7 +560,7 @@ function BotChat({
   }, [agentId, detail?.session_id]);
 
   async function send() {
-    if (!text.trim() || runningRef.current) return;
+    if ((!text.trim() && !uploads.length) || runningRef.current) return;
     if (!detail?.session_id) {
       onError("请先保存模型凭证，再发送消息。");
       return;
@@ -570,9 +571,13 @@ function BotChat({
     setLiveText("");
     setLiveTool("");
     try {
-      await api.chat(agentId, detail.session_id, text.trim());
+      const fileHint = uploads.length
+        ? `\n\n请处理工作区文件：\n${uploads.map((item) => item.path).join("\n")}\n交付结果请写到 outbox/。`
+        : "";
+      await api.chat(agentId, detail.session_id, `${text.trim()}${fileHint}`.trim());
       setText("");
-      await load(false);
+      setUploads([]);
+      await load(true);
     } catch (err) {
       setBusy(false);
       onError(err instanceof Error ? err.message : "发送失败");
@@ -683,11 +688,12 @@ function BotChat({
               const file = event.target.files?.[0];
               event.target.value = "";
               if (!file) return;
-              if (file.type.startsWith("text/") || file.name.endsWith(".md") || file.name.endsWith(".txt")) {
-                const content = await file.text();
-                setText((value) => `${value ? `${value}\n` : ""}附件 ${file.name}：\n${content.slice(0, 4000)}`);
-              } else {
-                setText((value) => `${value ? `${value}\n` : ""}请查看附件：${file.name}`);
+              try {
+                const saved = await api.uploadBotFile(agentId, file);
+                setUploads((value) => [...value, { name: saved.name, path: saved.path }]);
+                await load(true);
+              } catch (err) {
+                onError(err instanceof Error ? err.message : "上传失败");
               }
             }}
           />
@@ -698,6 +704,13 @@ function BotChat({
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && (running ? stop() : send())}
         />
+        {uploads.length ? (
+          <div className="upload-chips">
+            {uploads.map((item) => (
+              <span key={item.path} className="chip">{item.path}</span>
+            ))}
+          </div>
+        ) : null}
         {running || sending ? (
           <button className="send stop" disabled={interrupting} onClick={stop} title="停止生成">
             {interrupting ? "…" : "■"}
@@ -876,6 +889,8 @@ function Detail({
   const [exampleTask, setExampleTask] = useState("");
   const [scheduleError, setScheduleError] = useState("");
   const [schedules, setSchedules] = useState<any[]>([]);
+  const [artifactPreview, setArtifactPreview] = useState("");
+  const [artifactName, setArtifactName] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
 
@@ -886,6 +901,8 @@ function Detail({
 
   useEffect(() => {
     setTab(view.kind === "group" ? "详情" : "动态");
+    setArtifactPreview("");
+    setArtifactName("");
     if (view.kind === "bot") {
       api.bot(view.agentId).then((data) => {
         setDetail(data);
@@ -896,6 +913,11 @@ function Detail({
     if (view.kind === "group") api.group(view.groupId).then(setGroup).catch(() => undefined);
     loadSchedules().catch(() => undefined);
   }, [view]);
+
+  useEffect(() => {
+    if (tab !== "产物" || view.kind !== "bot") return;
+    api.bot(view.agentId).then(setDetail).catch(() => undefined);
+  }, [tab, view]);
 
   const title = view.kind === "bot" ? detail?.name : view.kind === "group" ? group?.group?.name : "Bot 广场";
 
@@ -986,12 +1008,12 @@ function Detail({
         )}
       </div>
       <div className="tabs">
-        {(view.kind === "group" ? ["详情", "资料库", "成员"] : ["动态", "资料库"]).map((item) => (
+        {(view.kind === "group" ? ["详情", "资料库", "成员"] : ["动态", "产物", "资料库"]).map((item) => (
           <button key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item}</button>
         ))}
       </div>
       <div className="detail-body">
-        {tab !== "成员" && tab !== "资料库" ? (
+        {tab !== "成员" && tab !== "资料库" && tab !== "产物" ? (
           <>
             <div className="block">
               <h3>关于</h3>
@@ -1069,6 +1091,42 @@ function Detail({
               </button>
             </div>
           </>
+        ) : null}
+        {tab === "产物" ? (
+          <div className="block">
+            <h3>工作区产物</h3>
+            {(detail?.artifacts || []).length ? (
+              (detail?.artifacts || []).map((item: any) => (
+                <button
+                  key={item.path}
+                  className="soft-btn"
+                  onClick={async () => {
+                    if (view.kind !== "bot") return;
+                    const headers = new Headers();
+                    const token = getToken();
+                    if (token) headers.set("Authorization", `Bearer ${token}`);
+                    const response = await fetch(api.artifactUrl(view.agentId, item.path), { headers });
+                    const text = await response.text();
+                    setArtifactName(item.path);
+                    setArtifactPreview(text);
+                  }}
+                >
+                  {item.kind === "outbox" ? "产物" : "输入"} · {item.path}
+                </button>
+              ))
+            ) : (
+              <div className="muted">还没有工作区文件。上传材料后，Bot 会把交付结果写到 outbox/。</div>
+            )}
+            {artifactPreview ? (
+              <div className="artifact-preview">
+                <strong>{artifactName}</strong>
+                <pre>{artifactPreview}</pre>
+              </div>
+            ) : null}
+            {(detail?.skills || []).length ? (
+              <div className="muted" style={{ marginTop: 12 }}>已装配技能：{(detail?.skills || []).join("、")}</div>
+            ) : null}
+          </div>
         ) : null}
         {tab === "资料库" ? (
           <>

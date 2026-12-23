@@ -47,10 +47,17 @@ ToolFactory = Callable[..., Awaitable[list[ToolBase]]]
 class BotPreferenceMiddleware(MiddlewareBase):
     """Append remembered user preferences to the system prompt."""
 
-    def __init__(self, store: PlazaStore, user_id: str, agent_id: str) -> None:
+    def __init__(
+        self,
+        store: PlazaStore,
+        user_id: str,
+        agent_id: str,
+        workdir: str = "",
+    ) -> None:
         self._store = store
         self._user_id = user_id
         self._agent_id = agent_id
+        self._workdir = workdir
 
     async def on_system_prompt(self, agent: Any, current_prompt: str) -> str:
         del agent
@@ -60,6 +67,10 @@ class BotPreferenceMiddleware(MiddlewareBase):
         )
         profile = self._store.get_profile(self._agent_id)
         extra = []
+        if self._workdir:
+            from .workspace import execution_prompt
+
+            extra.append(execution_prompt(self._workdir))
         if profile.get("rules"):
             extra.append("沟通规则：\n" + str(profile["rules"]))
         if row and row.get("content"):
@@ -128,15 +139,29 @@ class BotMemoryMiddleware(MiddlewareBase):
                 self._append(user_text, reply_text)
 
     def _append(self, user_text: str, reply_text: str) -> None:
+        from .workspace import should_record_memory
+
+        if not should_record_memory(user_text, reply_text):
+            return
         self._memory_dir.mkdir(parents=True, exist_ok=True)
-        path = self._memory_dir / "MEMORY.md"
-        previous = path.read_text(encoding="utf-8") if path.exists() else "# 长期记忆\n"
-        note = (
-            f"\n- 用户：{(user_text or '（无）')[:120]}\n"
-            f"  Bot：{(reply_text or '（无）')[:180]}\n"
+        path = self._memory_dir / "feedback_runtime.md"
+        previous = path.read_text(encoding="utf-8") if path.exists() else (
+            "---\n"
+            "name: 运行反馈\n"
+            "description: 用户明确给出的偏好和纠错，回复前如未在上下文中出现应先读取。\n"
+            "type: feedback\n"
+            "---\n"
         )
-        lines = (previous.rstrip() + note).splitlines()
-        path.write_text("\n".join(lines[-80:]) + "\n", encoding="utf-8")
+        note = (
+            f"\n- 用户要求：{(user_text or '（无）')[:160]}\n"
+            f"  当时回复：{(reply_text or '（无）')[:160]}\n"
+        )
+        path.write_text(previous.rstrip() + note + "\n", encoding="utf-8")
+        index = self._memory_dir / "MEMORY.md"
+        current = index.read_text(encoding="utf-8") if index.exists() else "# 长期记忆\n"
+        pointer = "- [运行反馈](feedback_runtime.md) — 用户明确偏好和纠错，回复前读取。\n"
+        if pointer not in current:
+            index.write_text(current.rstrip() + "\n" + pointer, encoding="utf-8")
 
 
 def build_bot_middleware_factory(
@@ -158,9 +183,10 @@ def build_bot_middleware_factory(
             except TypeError:
                 produced = inner(user_id, agent_id, session_id)
             middlewares.extend(await produced)
-        middlewares.append(BotPreferenceMiddleware(store, user_id, agent_id))
+        workdir = str(workspace.workdir) if workspace is not None else ""
+        middlewares.append(BotPreferenceMiddleware(store, user_id, agent_id, workdir))
         if workspace is not None:
-            middlewares.append(BotMemoryMiddleware(str(workspace.workdir)))
+            middlewares.append(BotMemoryMiddleware(workdir))
         return middlewares
 
     return factory
@@ -199,11 +225,17 @@ def build_bot_tool_factory(store: PlazaStore) -> ToolFactory:
             if not template:
                 return "模板不存在"
             bot_name = name or template["name"]
+            from .workspace import role_system_prompt
+
             new_id = await ensure_agent(
                 _APP.state.storage,
                 user_id,
                 bot_name,
-                template["system_prompt"],
+                role_system_prompt(
+                    bot_name,
+                    template.get("summary") or "",
+                    template["system_prompt"],
+                ),
             )
             store.upsert_profile(
                 new_id,

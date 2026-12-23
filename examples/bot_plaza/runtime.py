@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 from agentscope.app.storage import AgentData, AgentRecord, ChatModelConfig, SessionConfig
@@ -62,9 +63,11 @@ async def ensure_session(
     name: str,
 ) -> str | None:
     storage = app.state.storage
+    await _ensure_role_prompt(storage, user_id, agent_id, name)
     sessions = await storage.list_sessions(user_id, agent_id)
     if sessions:
         await _ensure_bypass(storage, user_id, agent_id, sessions[0].id)
+        await _prepare_bot_workspace(app, user_id, agent_id, sessions[0].id, name)
         return sessions[0].id
     model = await pick_chat_model(storage, user_id)
     if model is None:
@@ -88,7 +91,68 @@ async def ensure_session(
     )
     if session_id:
         await _ensure_bypass(storage, user_id, agent_id, session_id)
+        await _prepare_bot_workspace(app, user_id, agent_id, session_id, name)
     return session_id
+
+
+async def _ensure_role_prompt(
+    storage: Any,
+    user_id: str,
+    agent_id: str,
+    name: str,
+) -> None:
+    from .workspace import role_system_prompt
+
+    agent = await storage.get_agent(user_id, agent_id)
+    if agent is None:
+        return
+    current = agent.data.system_prompt or ""
+    richer = role_system_prompt(name, "", current)
+    if richer == current or "outbox" in current:
+        return
+    updated = agent.model_copy(
+        update={"data": agent.data.model_copy(update={"system_prompt": richer})},
+    )
+    await storage.upsert_agent(user_id, updated)
+
+
+async def _prepare_bot_workspace(
+    app: Any,
+    user_id: str,
+    agent_id: str,
+    session_id: str,
+    name: str,
+) -> None:
+    from .workspace import initialize_bot, workspace_dir
+
+    manager = getattr(app.state, "workspace_manager", None)
+    if manager is not None:
+        try:
+            workspace = await manager.get_workspace(user_id, agent_id, session_id)
+            initialize_bot(Path(workspace.workdir), agent_id, name)
+            await _trim_unused_mcps(workspace, agent_id, session_id, name)
+            return
+        except Exception:
+            pass
+    initialize_bot(workspace_dir(agent_id), agent_id, name)
+
+
+async def _trim_unused_mcps(
+    workspace: Any,
+    agent_id: str,
+    session_id: str,
+    name: str,
+) -> None:
+    if any(token in name for token in ("监控", "网页", "浏览器")):
+        return
+    try:
+        await workspace.remove_mcp(
+            "playwright",
+            agent_id=agent_id,
+            session_id=session_id,
+        )
+    except Exception:
+        return
 
 
 async def _ensure_bypass(
@@ -100,12 +164,12 @@ async def _ensure_bypass(
     record = await storage.get_session(user_id, agent_id, session_id)
     if record is None:
         return
-    if record.state.permission_context.mode == PermissionMode.BYPASS:
+    if record.state.permission_context.mode == PermissionMode.ACCEPT_EDITS:
         return
     updated_state = record.state.model_copy(
         update={
             "permission_context": record.state.permission_context.model_copy(
-                update={"mode": PermissionMode.BYPASS},
+                update={"mode": PermissionMode.ACCEPT_EDITS},
             ),
         },
     )
