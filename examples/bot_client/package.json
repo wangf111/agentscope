@@ -1,0 +1,23 @@
+{
+  "name": "bot-client",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 52774 --host localhost",
+    "build": "tsc -b && vite build",
+    "test": "node --experimental-strip-types --test menuPosition.test.ts",
+    "preview": "vite preview --port 52774"
+  },
+  "dependencies": {
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "typescript": "~6.0.2",
+    "vite": "^8.0.12"
+  }
+}

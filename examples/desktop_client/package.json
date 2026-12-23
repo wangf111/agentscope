@@ -1,0 +1,24 @@
+{
+  "name": "bot-desktop-client",
+  "private": true,
+  "version": "0.1.0",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test server.test.cjs",
+    "dist": "electron-builder --win --mac --linux"
+  },
+  "build": {
+    "appId": "cn.agentscope.botclient",
+    "productName": "Bot广场",
+    "files": ["main.cjs", "server.cjs"],
+    "extraResources": [{ "from": "../bot_client/dist", "to": "ui" }],
+    "win": { "target": ["nsis"] },
+    "mac": { "target": ["dmg"] },
+    "linux": { "target": ["AppImage"] }
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  }
+}

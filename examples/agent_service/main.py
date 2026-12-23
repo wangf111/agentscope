@@ -29,6 +29,15 @@ from library_mcps import build_library_mcp_middleware_factory
 from mcp_apps import attach_mcp_apps, build_mcp_apps_middleware_factory
 from session_defaults import attach_session_defaults
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from bot_plaza import (  # noqa: E402
+    BotSubscriptionPolicy,
+    attach_bot_plaza,
+    build_bot_middleware_factory,
+    build_bot_tool_factory,
+)
+from bot_plaza.attach import get_store, plaza_auth_middleware  # noqa: E402
+
 default_mcps = [
     MCPClient(
         name="playwright",
@@ -153,14 +162,19 @@ so anything you want them to see MUST be sent through `TeamSay`.""",
     ],
     # Long-term memory. The default PER_AGENT workspace isolation makes
     # the memory survive across sessions of the same agent.
-    extra_agent_middlewares=build_library_mcp_middleware_factory(
-        storage,
-        build_business_confirm_middleware_factory(
-            build_mcp_apps_middleware_factory(
-                longterm_memory_factory,
+    extra_agent_middlewares=build_bot_middleware_factory(
+        get_store(),
+        build_library_mcp_middleware_factory(
+            storage,
+            build_business_confirm_middleware_factory(
+                build_mcp_apps_middleware_factory(
+                    longterm_memory_factory,
+                ),
             ),
         ),
     ),
+    extra_agent_tools=build_bot_tool_factory(get_store()),
+    resource_access_policy=BotSubscriptionPolicy(get_store()),
     extra_middlewares=[
         Middleware(
             CORSMiddleware,
@@ -168,6 +182,7 @@ so anything you want them to see MUST be sent through `TeamSay`.""",
             allow_methods=["*"],
             allow_headers=["*"],
         ),
+        plaza_auth_middleware(),
     ],
     channels=[
         DingTalkChannel,
@@ -177,6 +192,7 @@ so anything you want them to see MUST be sent through `TeamSay`.""",
 )
 attach_mcp_apps(app)
 attach_session_defaults(app)
+attach_bot_plaza(app)
 
 
 if __name__ == "__main__":
