@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { api } from "./api";
+import { groupAvatarLayout, groupFaces } from "./groupAvatar";
 import { placeContextMenu } from "./menuPosition";
 
 export type View =
@@ -44,6 +45,26 @@ function Avatar({ name, url, large }: { name: string; url?: string; large?: bool
   return (
     <div className={`avatar${large ? " lg" : ""}`}>
       {url ? <img src={url} alt={name} /> : initials(name)}
+    </div>
+  );
+}
+
+export function GroupAvatar({
+  faces,
+  large,
+}: {
+  faces: { name: string; url?: string }[];
+  large?: boolean;
+}) {
+  const shown = faces.slice(0, 4);
+  const layout = groupAvatarLayout(shown.length);
+  return (
+    <div className={`group-avatar layout-${layout}${large ? " lg" : ""}`} title="群聊">
+      {(shown.length ? shown : [{ name: "群" }]).map((face, index) => (
+        <div className="group-avatar-face" key={`${face.name}-${index}`}>
+          {face.url ? <img src={face.url} alt={face.name} /> : initials(face.name)}
+        </div>
+      ))}
     </div>
   );
 }
@@ -385,6 +406,7 @@ export function Sidebar({
         active={view.kind === "group" && view.groupId === group.id}
         name={group.name}
         preview={inboxPreview(home, "group", group.id) || "群聊"}
+        faces={groupFaces(group, home?.bots || [])}
         unread={isUnread(home, "group", group.id)}
         pinned={isPinned(home, "group", group.id)}
         onClick={() => onOpen({ kind: "group", groupId: group.id })}
@@ -693,8 +715,10 @@ export function Sidebar({
           .filter((group: any) => !foldered.has(`group:${group.id}`) && !isPinned(home, "group", group.id))
           .map((group: any) => renderGroup(group))}
         {visibleThreads.map((thread: any) => {
-          const left = home.bots.find((bot: any) => bot.agent_id === thread.bot_a)?.name || "Bot";
-          const right = home.bots.find((bot: any) => bot.agent_id === thread.bot_b)?.name || "Bot";
+          const leftBot = home.bots.find((bot: any) => bot.agent_id === thread.bot_a);
+          const rightBot = home.bots.find((bot: any) => bot.agent_id === thread.bot_b);
+          const left = leftBot?.name || "Bot";
+          const right = rightBot?.name || "Bot";
           const conv: ConvRef = { itemType: "thread", itemId: thread.id, name: "Bot 互聊" };
           return (
             <ConvButton
@@ -702,6 +726,10 @@ export function Sidebar({
               active={view.kind === "thread" && view.threadId === thread.id}
               name="Bot 互聊"
               preview={inboxPreview(home, "thread", thread.id) || `${left} · ${right}`}
+              faces={[
+                { name: left, url: leftBot?.avatar_url },
+                { name: right, url: rightBot?.avatar_url },
+              ]}
               unread={isUnread(home, "thread", thread.id)}
               pinned={isPinned(home, "thread", thread.id)}
               onClick={() => onOpen({ kind: "thread", threadId: thread.id })}
@@ -806,6 +834,7 @@ function ConvButton({
   name,
   preview,
   url,
+  faces,
   unread,
   pinned,
   renaming,
@@ -822,6 +851,7 @@ function ConvButton({
   name: string;
   preview: string;
   url?: string;
+  faces?: { name: string; url?: string }[];
   unread?: boolean;
   pinned?: boolean;
   renaming?: boolean;
@@ -842,7 +872,7 @@ function ConvButton({
       onContextMenu={onContextMenu}
       onDragStart={onDragStart}
     >
-      <Avatar name={name} url={url} />
+      {faces?.length ? <GroupAvatar faces={faces} /> : <Avatar name={name} url={url} />}
       <div className="meta">
         {renaming ? (
           <input

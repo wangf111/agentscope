@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
-import { Sidebar, type View } from "./Sidebar";
+import { groupFaces } from "./groupAvatar";
+import { GroupAvatar, Sidebar, type View } from "./Sidebar";
 
 function initials(name: string): string {
   return (name || "?").slice(0, 1);
@@ -753,7 +754,10 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
 
   return (
     <>
-      <div className="chat-top"><strong>{data?.group?.name || "工作群"}</strong></div>
+      <div className="chat-top group-chat-top">
+        <GroupAvatar faces={groupFaces({ members: data?.members }, home?.bots || [])} />
+        <strong>{data?.group?.name || "工作群"}</strong>
+      </div>
       {error ? <div className="error" style={{ padding: "0 28px" }}>{error}</div> : null}
       <div className="messages">
         {(data?.messages || []).length ? (data?.messages || []).map((msg: any) => (
@@ -968,7 +972,11 @@ function Detail({
         <span />
       </div>
       <div className="primary-bot">
-        <Avatar name={title || "详"} url={detail?.profile?.avatar_url} large />
+        {view.kind === "group" ? (
+          <GroupAvatar faces={groupFaces({ members: group?.members }, home?.bots || [])} large />
+        ) : (
+          <Avatar name={title || "详"} url={detail?.profile?.avatar_url} large />
+        )}
         {view.kind === "bot" && renaming ? (
           <input
             className="bot-rename"
@@ -1192,7 +1200,10 @@ function Detail({
           <div className="block">
             {(group?.members || []).map((member: any) => (
               <div className="member" key={`${member.member_type}-${member.member_id}`} style={{ marginBottom: 8 }}>
-                <Avatar name={member.display_name || member.member_id} />
+                <Avatar
+                  name={member.display_name || member.member_id}
+                  url={home?.bots?.find((bot: any) => bot.agent_id === member.member_id)?.avatar_url}
+                />
                 <span>{member.display_name || member.member_id}</span>
               </div>
             ))}

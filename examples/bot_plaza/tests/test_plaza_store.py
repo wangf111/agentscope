@@ -13,7 +13,7 @@ if str(ROOT) not in sys.path:
 from bot_plaza.agent_ext import build_bot_tool_factory  # noqa: E402
 from bot_plaza.auth import hash_password, verify_password  # noqa: E402
 from bot_plaza.policy import BotSubscriptionPolicy  # noqa: E402
-from bot_plaza.router import can_delete_bot  # noqa: E402
+from bot_plaza.router import attach_group_members, can_delete_bot  # noqa: E402
 from bot_plaza.store import PlazaStore  # noqa: E402
 from agentscope.app.access import ResourceKind  # noqa: E402
 
@@ -29,6 +29,63 @@ class PlazaStoreTest(IsolatedAsyncioTestCase):
     def tearDown(self) -> None:
         if self.db.exists():
             self.db.unlink()
+
+    def test_home_groups_include_member_bot_avatars(self) -> None:
+        self.store.execute(
+            """
+            INSERT INTO groups(id, tenant_id, owner_id, name, default_bot_id, created_at)
+            VALUES (?, 'tenant-default', 'demo', '产品推进群', 'bot-sec', ?)
+            """,
+            ("group-product", "2026-12-23T00:00:00+00:00"),
+        )
+        self.store.execute(
+            """
+            INSERT INTO group_members(group_id, member_type, member_id, display_name)
+            VALUES (?, 'user', 'demo', '集团董事长')
+            """,
+            ("group-product",),
+        )
+        for bot_id, name in (("bot-sec", "集团秘书长"), ("bot-doc", "文档"), ("bot-research", "调研")):
+            self.store.execute(
+                """
+                INSERT INTO group_members(group_id, member_type, member_id, display_name)
+                VALUES (?, 'bot', ?, ?)
+                """,
+                ("group-product", bot_id, name),
+            )
+        groups = [{"id": "group-product", "name": "产品推进群"}]
+        attach_group_members(
+            self.store,
+            groups,
+            [
+                {"agent_id": "bot-sec", "name": "集团秘书长", "avatar_url": "sec.png"},
+                {"agent_id": "bot-doc", "name": "文档", "avatar_url": ""},
+                {"agent_id": "bot-research", "name": "调研", "avatar_url": "research.png"},
+            ],
+        )
+        self.assertEqual(
+            groups[0]["members"],
+            [
+                {
+                    "member_type": "bot",
+                    "member_id": "bot-sec",
+                    "display_name": "集团秘书长",
+                    "avatar_url": "sec.png",
+                },
+                {
+                    "member_type": "bot",
+                    "member_id": "bot-doc",
+                    "display_name": "文档",
+                    "avatar_url": "",
+                },
+                {
+                    "member_type": "bot",
+                    "member_id": "bot-research",
+                    "display_name": "调研",
+                    "avatar_url": "research.png",
+                },
+            ],
+        )
 
     def test_primary_bot_cannot_be_deleted(self) -> None:
         user = {"primary_bot_id": "bot-primary"}

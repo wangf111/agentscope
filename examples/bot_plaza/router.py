@@ -21,6 +21,35 @@ def can_delete_bot(user: dict[str, Any], agent_id: str) -> bool:
     return bool(agent_id) and user.get("primary_bot_id") != agent_id
 
 
+def attach_group_members(
+    store: PlazaStore,
+    groups: list[dict[str, Any]],
+    bots: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    bot_map = {item["agent_id"]: item for item in bots}
+    for group in groups:
+        rows = store.query(
+            """
+            SELECT member_id, display_name FROM group_members
+            WHERE group_id = ? AND member_type = 'bot'
+            ORDER BY rowid
+            """,
+            (group["id"],),
+        )
+        group["members"] = [
+            {
+                "member_type": "bot",
+                "member_id": row["member_id"],
+                "display_name": (bot_map.get(row["member_id"]) or {}).get("name")
+                or row.get("display_name")
+                or "",
+                "avatar_url": (bot_map.get(row["member_id"]) or {}).get("avatar_url") or "",
+            }
+            for row in rows
+        ]
+    return groups
+
+
 class AuthBody(BaseModel):
     username: str
     password: str
@@ -239,7 +268,7 @@ def build_router(store: PlazaStore) -> APIRouter:
                 continue
             seen_groups.add(key)
             unique_groups.append(group)
-        groups = unique_groups
+        groups = attach_group_members(store, unique_groups, bots)
         return {
             "user": user,
             "primary_bot_id": user.get("primary_bot_id") or "",

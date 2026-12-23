@@ -184,6 +184,54 @@ img { display: block; }
 }
 .avatar.lg { width: 84px; height: 84px; font-size: 28px; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
+.group-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #d5dbe3;
+  display: grid;
+  gap: 1px;
+  flex: none;
+}
+.group-avatar.lg {
+  width: 84px;
+  height: 84px;
+  border-radius: 22px;
+  gap: 2px;
+}
+.group-avatar-face {
+  min-width: 0;
+  min-height: 0;
+  background: #c5ced9;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-weight: 700;
+  color: #374151;
+  font-size: 11px;
+}
+.group-avatar.lg .group-avatar-face { font-size: 18px; }
+.group-avatar-face img { width: 100%; height: 100%; object-fit: cover; }
+.group-avatar.layout-1 { grid-template-columns: 1fr; }
+.group-avatar.layout-2 { grid-template-columns: 1fr 1fr; }
+.group-avatar.layout-3 {
+  grid-template-columns: 1.15fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+.group-avatar.layout-3 .group-avatar-face:first-child { grid-row: 1 / span 2; }
+.group-avatar.layout-4 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+.group-chat-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+}
+.group-chat-top .group-avatar { width: 36px; height: 36px; border-radius: 10px; }
+.group-chat-top .group-avatar-face { font-size: 10px; }
 .folder-name {
   padding: 10px 18px 6px;
   color: var(--muted);
@@ -596,6 +644,7 @@ img { display: block; }
   .cred-bar { padding: 10px 12px; }
   .primary-bot { padding-bottom: 10px; }
   .avatar.lg { width: 64px; height: 64px; font-size: 22px; }
+  .group-avatar.lg { width: 64px; height: 64px; border-radius: 18px; }
   .composer { margin-bottom: 12px; }
   .chat-top { padding-top: 10px; padding-bottom: 6px; }
 }
