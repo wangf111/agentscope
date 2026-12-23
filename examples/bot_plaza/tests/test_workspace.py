@@ -17,7 +17,6 @@ from bot_plaza.workspace import (  # noqa: E402
     role_system_prompt,
     save_upload,
     seed_skills,
-    should_record_memory,
     skill_pack_for_bot,
 )
 
@@ -66,38 +65,50 @@ class WorkspaceTest(unittest.TestCase):
         packs = skill_pack_for_bot("调研助手", "搜集资料、对比方案并给出建议。")
         self.assertEqual(packs[0]["name"], "research-brief")
 
-    def test_initialize_bot_writes_role_memory_and_skills(self) -> None:
+    def test_initialize_bot_creates_official_memory_index_only(self) -> None:
         result = initialize_bot(self.root, "agent-research", "调研", "搜集资料、对比方案并给出建议。")
         self.assertIn("research-brief", result["skills"])
-        memory = (self.root / "Memory" / "MEMORY.md").read_text(encoding="utf-8")
-        role = (self.root / "Memory" / "role.md").read_text(encoding="utf-8")
-        self.assertIn("role.md", memory)
-        self.assertIn("调研", role)
-        self.assertIn("research-brief", role)
+        memory_dir = self.root / "Memory"
+        self.assertTrue((memory_dir / "MEMORY.md").exists())
+        self.assertFalse((memory_dir / "role.md").exists())
+        self.assertFalse((memory_dir / "feedback_runtime.md").exists())
+        memory = (memory_dir / "MEMORY.md").read_text(encoding="utf-8")
+        self.assertNotIn("role.md", memory)
+        self.assertNotIn("用户：", memory)
         self.assertTrue((self.root / "inbox").exists())
         self.assertTrue((self.root / "outbox").exists())
 
-    def test_initialize_bot_keeps_existing_memory(self) -> None:
+    def test_initialize_bot_keeps_official_topic_files_and_strips_overlay_memory(self) -> None:
         memory_dir = self.root / "Memory"
         memory_dir.mkdir()
-        (memory_dir / "MEMORY.md").write_text("# 长期记忆\n- 已有偏好\n", encoding="utf-8")
+        (memory_dir / "MEMORY.md").write_text(
+            "# 长期记忆\n"
+            "- [回复先给结论](feedback_response_style.md) — 组织回复前先读取。\n"
+            "- [岗位手册](role.md) — 本 Bot 的职责。\n"
+            "- 用户：你们好\n"
+            "  Bot：你好，我在。\n",
+            encoding="utf-8",
+        )
+        (memory_dir / "role.md").write_text("岗位手册", encoding="utf-8")
+        (memory_dir / "feedback_runtime.md").write_text("运行反馈", encoding="utf-8")
+        (memory_dir / "feedback_response_style.md").write_text(
+            "---\nname: 回复先给结论\ntype: feedback\n---\n先给结论。\n",
+            encoding="utf-8",
+        )
         initialize_bot(self.root, "agent-doc", "文档", "整理纪要、方案和说明文档。")
         memory = (memory_dir / "MEMORY.md").read_text(encoding="utf-8")
-        self.assertIn("已有偏好", memory)
-        self.assertTrue((memory_dir / "role.md").exists())
+        self.assertIn("feedback_response_style.md", memory)
+        self.assertNotIn("role.md", memory)
+        self.assertNotIn("用户：", memory)
+        self.assertFalse((memory_dir / "role.md").exists())
+        self.assertFalse((memory_dir / "feedback_runtime.md").exists())
+        self.assertTrue((memory_dir / "feedback_response_style.md").exists())
 
     def test_role_system_prompt_is_more_than_one_line(self) -> None:
         prompt = role_system_prompt("调研", "搜集资料、对比方案并给出建议。", "你是调研 Bot。")
         self.assertIn("调研", prompt)
         self.assertIn("outbox", prompt)
         self.assertGreater(len(prompt), 40)
-
-    def test_memory_records_reusable_feedback_only(self) -> None:
-        self.assertTrue(should_record_memory("以后回复先给结论", "已记住"))
-        self.assertTrue(should_record_memory("不要再写那么长", "好"))
-        self.assertFalse(should_record_memory("你们好", "你好，我在。"))
-        self.assertFalse(should_record_memory("1+1等于几", "2"))
-        self.assertFalse(should_record_memory("请读取纪要，回复先给结论", "已完成"))
 
 
 if __name__ == "__main__":

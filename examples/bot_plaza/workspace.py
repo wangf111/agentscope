@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Bot workspace helpers: uploads, artifacts, role skills and memory cues."""
+"""Bot workspace helpers: uploads, artifacts, role skills and official memory."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 WORKSPACES = Path(__file__).resolve().parents[1] / "agent_service" / "workspaces"
 INTERNAL_DIRS = {"Memory", "skills", ".mcp", ".git", "__pycache__"}
-MEMORY_CUES = ("以后", "记住", "不要再", "别再", "偏好", "纠正", "下次")
+OVERLAY_MEMORY_FILES = {"role.md", "feedback_runtime.md"}
+MEMORY_INDEX_LINE = re.compile(r"^\s*-\s*\[[^\]]+\]\(([^)]+\.md)\)")
 
 SKILL_PACKS: dict[str, dict[str, str]] = {
     "meeting-minutes": {
@@ -221,46 +223,60 @@ def role_system_prompt(name: str, summary: str = "", fallback: str = "") -> str:
     return fallback or f"你是{name}。先给结论，交付文件写入 outbox/。"
 
 
-def initialize_memory(root: Path, name: str, summary: str = "", skills: list[str] | None = None) -> None:
+def _memory_frontmatter(path: Path) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("---"):
+        return {}
+    end = text.find("\n---", 3)
+    if end < 0:
+        return {}
+    data: dict[str, str] = {}
+    for line in text[3:end].splitlines():
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        data[key.strip()] = value.strip()
+    return data
+
+
+def _official_index_line(path: Path, existing: dict[str, str]) -> str:
+    kept = existing.get(path.name)
+    if kept:
+        return kept
+    header = _memory_frontmatter(path)
+    title = header.get("name") or path.stem
+    hook = header.get("description") or title
+    return f"- [{title}]({path.name}) — {hook}"
+
+
+def initialize_memory(root: Path) -> None:
+    """Keep Memory/ in the official AgenticMemoryMiddleware layout."""
     memory_dir = root / "Memory"
     memory_dir.mkdir(parents=True, exist_ok=True)
-    key = role_key(name, summary)
-    profile = ROLE_PROFILES.get(key) or {
-        "title": name,
-        "duty": summary or "完成用户交给你的任务，并给出可验收结果。",
-    }
-    skill_text = "、".join(skills or []) or "task-delivery"
-    role_path = memory_dir / "role.md"
-    role_path.write_text(
-        (
-            "---\n"
-            f"name: 岗位手册\n"
-            f"description: {profile['title']} 的职责、交付标准和已装配技能，回复前读取。\n"
-            "type: role\n"
-            "---\n\n"
-            f"# {profile['title']}\n\n"
-            f"- 职责：{profile['duty']}\n"
-            f"- 已装配技能：{skill_text}\n"
-            "- 交付：先给结论；能写成文件的结果写入 outbox/，并在回复里给出路径。\n"
-            "- 记忆：只沉淀可复用的偏好和纠错，不把闲聊流水写进长期记忆。\n"
-        ),
-        encoding="utf-8",
-    )
+    for name in OVERLAY_MEMORY_FILES:
+        overlay = memory_dir / name
+        if overlay.exists():
+            overlay.unlink()
     index = memory_dir / "MEMORY.md"
-    current = index.read_text(encoding="utf-8") if index.exists() else ""
-    pointer = "- [岗位手册](role.md) — 本 Bot 的职责、交付标准和已装配技能，回复前读取。\n"
-    if not current.strip():
-        index.write_text("# 长期记忆\n" + pointer, encoding="utf-8")
-        return
-    if "role.md" not in current:
-        index.write_text(current.rstrip() + "\n" + pointer, encoding="utf-8")
+    existing: dict[str, str] = {}
+    if index.exists():
+        for line in index.read_text(encoding="utf-8").splitlines():
+            match = MEMORY_INDEX_LINE.match(line)
+            if match:
+                existing[Path(match.group(1)).name] = line.strip()
+    pointers = [
+        _official_index_line(path, existing)
+        for path in sorted(memory_dir.glob("*.md"))
+        if path.name != "MEMORY.md"
+    ]
+    index.write_text(("\n".join(pointers) + "\n") if pointers else "", encoding="utf-8")
 
 
 def initialize_bot(root: Path, agent_id: str, name: str, summary: str = "") -> dict[str, Any]:
     prepare_workspace(root)
     skills = seed_skills(root, agent_id, name, summary)
-    initialize_memory(root, name, summary, skills)
-    return {"skills": skills, "memory": "Memory/MEMORY.md", "role": "Memory/role.md"}
+    initialize_memory(root)
+    return {"skills": skills, "memory": "Memory/MEMORY.md"}
 
 
 def seed_skills(root: Path, agent_id: str, name: str, summary: str = "") -> list[str]:
@@ -281,12 +297,6 @@ def seed_skills(root: Path, agent_id: str, name: str, summary: str = "") -> list
         (dest / "SKILL.md").write_text(content, encoding="utf-8")
         installed.append(pack["name"])
     return installed
-
-
-def should_record_memory(user_text: str, reply_text: str = "") -> bool:
-    del reply_text
-    text = user_text or ""
-    return any(cue in text for cue in MEMORY_CUES)
 
 
 def execution_prompt(workdir: str) -> str:

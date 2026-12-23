@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, 
 import { api } from "./api";
 import { groupAvatarLayout, groupFaces } from "./groupAvatar";
 import { placeContextMenu } from "./menuPosition";
+import { listedSidebarBots } from "./sidebarList";
 
 export type View =
   | { kind: "plaza" }
@@ -307,11 +308,14 @@ export function Sidebar({
     await onRefresh();
   }
 
-  const bots = (home?.bots || []).filter((bot: any) => {
-    if (isHidden(home, "bot", bot.agent_id)) return false;
-    if (query && !bot.name.includes(query)) return false;
-    return true;
-  });
+  const bots = listedSidebarBots(
+    (home?.bots || []).filter((bot: any) => {
+      if (isHidden(home, "bot", bot.agent_id)) return false;
+      if (query && !bot.name.includes(query)) return false;
+      return true;
+    }),
+    home?.primary_bot_id || "",
+  );
   const visibleGroups = (home?.groups || []).filter((group: any) => {
     if (isHidden(home, "group", group.id)) return false;
     return !query || String(group.name || "").includes(query);
@@ -563,7 +567,7 @@ export function Sidebar({
               placeholder="搜索 Bot、聊天、设置..."
             />
             <div className="search-list">
-              {(home?.bots || [])
+              {listedSidebarBots(home?.bots || [], home?.primary_bot_id || "")
                 .filter((bot: any) => !query || bot.name.includes(query))
                 .map((bot: any) => (
                   <button
@@ -709,7 +713,7 @@ export function Sidebar({
         ))}
         <div className="folder-name">未分组</div>
         {bots
-          .filter((bot: any) => bot.agent_id !== home?.primary_bot_id && !foldered.has(`bot:${bot.agent_id}`) && !isPinned(home, "bot", bot.agent_id))
+          .filter((bot: any) => !foldered.has(`bot:${bot.agent_id}`) && !isPinned(home, "bot", bot.agent_id))
           .map((bot: any) => renderBot(bot))}
         {visibleGroups
           .filter((group: any) => !foldered.has(`group:${group.id}`) && !isPinned(home, "group", group.id))

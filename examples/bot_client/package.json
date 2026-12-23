@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --port 52774 --host localhost",
     "build": "tsc -b && vite build",
-    "test": "node --experimental-strip-types --test menuPosition.test.ts groupAvatar.test.ts",
+    "test": "node --experimental-strip-types --test menuPosition.test.ts groupAvatar.test.ts sidebarList.test.ts stickToBottom.test.ts",
     "preview": "vite preview --port 52774"
   },
   "dependencies": {

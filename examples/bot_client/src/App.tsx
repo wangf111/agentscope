@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, clearToken, getToken, setToken } from "./api";
 import { groupFaces } from "./groupAvatar";
 import { GroupAvatar, Sidebar, type View } from "./Sidebar";
+import { useStickToBottom } from "./stickToBottom";
 
 function initials(name: string): string {
   return (name || "?").slice(0, 1);
@@ -456,6 +457,20 @@ function BotChat({
   const sessionRef = useRef("");
   const runningRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const stick = useStickToBottom(
+    agentId,
+    [
+      messages.length,
+      messages[messages.length - 1]?.id || "",
+      textOf(messages[messages.length - 1]?.content).length,
+      liveThinking.length,
+      liveText.length,
+      liveTool,
+      running ? "1" : "0",
+      (detail?.handoffs || []).length,
+      String((detail?.handoffs || []).at(-1)?.reply || "").length,
+    ].join(":"),
+  );
 
   async function saveRename(value = renameValue) {
     const name = value.trim();
@@ -578,7 +593,9 @@ function BotChat({
       await api.chat(agentId, detail.session_id, `${text.trim()}${fileHint}`.trim());
       setText("");
       setUploads([]);
+      stick.stickNow();
       await load(true);
+      stick.stickNow();
     } catch (err) {
       setBusy(false);
       onError(err instanceof Error ? err.message : "发送失败");
@@ -627,7 +644,8 @@ function BotChat({
         )}
       </div>
       {!detail?.session_id ? <div className="error" style={{ padding: "0 28px" }}>还没有可用会话，请先保存模型凭证。</div> : null}
-      <div className="messages">
+      <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
+        <div className="messages-inner" ref={stick.innerRef}>
         {messages.length ? messages.map((msg, index) => {
           const mine = msg.role === "user" || msg.name === "user";
           return (
@@ -670,6 +688,7 @@ function BotChat({
             />
           </div>
         ) : null}
+        </div>
       </div>
       <div className="composer">
         <div className="plus-wrap">
@@ -728,6 +747,10 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
   const [data, setData] = useState<any>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  const stick = useStickToBottom(
+    groupId,
+    `${(data?.messages || []).length}:${(data?.messages || []).at(-1)?.id || ""}`,
+  );
 
   async function load() {
     setData(await api.group(groupId));
@@ -759,7 +782,8 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
         <strong>{data?.group?.name || "工作群"}</strong>
       </div>
       {error ? <div className="error" style={{ padding: "0 28px" }}>{error}</div> : null}
-      <div className="messages">
+      <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
+        <div className="messages-inner" ref={stick.innerRef}>
         {(data?.messages || []).length ? (data?.messages || []).map((msg: any) => (
           <div className={`row${msg.sender_type === "user" ? " me" : ""}`} key={msg.id}>
             {msg.sender_type !== "user" ? (
@@ -774,6 +798,7 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
             </div>
           </div>
         )) : <div className="empty">工作群还没有消息，发一条试试。输入 @ 可以点名 Bot。</div>}
+        </div>
       </div>
       <div className="composer">
         <div className="plus-wrap">
@@ -807,7 +832,9 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
               await api.sendGroup(groupId, text.trim(), mentionIds(text));
               setText("");
               setMentionOpen(false);
+              stick.stickNow();
               await load();
+              stick.stickNow();
             } catch (err) {
               setError(err instanceof Error ? err.message : "发送失败");
             }
@@ -821,7 +848,9 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
               await api.sendGroup(groupId, text.trim(), mentionIds(text));
               setText("");
               setMentionOpen(false);
+              stick.stickNow();
               await load();
+              stick.stickNow();
             } catch (err) {
               setError(err instanceof Error ? err.message : "发送失败");
             }
@@ -834,6 +863,10 @@ function GroupChat({ groupId, home }: { groupId: string; home: any }) {
 
 function ThreadView({ threadId, home }: { threadId: string; home: any }) {
   const [data, setData] = useState<any>(null);
+  const stick = useStickToBottom(
+    threadId,
+    `${(data?.messages || []).length}:${(data?.messages || []).at(-1)?.id || ""}`,
+  );
   useEffect(() => {
     api.readInbox("thread", threadId).catch(() => undefined);
     let stopped = false;
@@ -856,7 +889,8 @@ function ThreadView({ threadId, home }: { threadId: string; home: any }) {
   return (
     <>
       <div className="chat-top"><strong>Bot 互聊记录</strong></div>
-      <div className="messages">
+      <div className="messages" ref={stick.ref} onScroll={stick.onScroll}>
+        <div className="messages-inner" ref={stick.innerRef}>
         {(data?.messages || []).length ? (data?.messages || []).map((msg: any) => {
           const bot = home?.bots?.find((item: any) => item.agent_id === msg.sender_bot_id);
           return (
@@ -866,6 +900,7 @@ function ThreadView({ threadId, home }: { threadId: string; home: any }) {
             </div>
           );
         }) : <div className="empty">互聊还在进行，稍等片刻</div>}
+        </div>
       </div>
     </>
   );

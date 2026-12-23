@@ -2,11 +2,9 @@
 """Agent middleware and tools for plaza bots."""
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, AsyncGenerator, Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from agentscope.middleware import MiddlewareBase
-from agentscope.message import Msg
 from agentscope.permission import PermissionBehavior, PermissionDecision
 from agentscope.tool import FunctionTool, ToolBase
 from agentscope.workspace import WorkspaceBase
@@ -103,67 +101,6 @@ class BotPreferenceMiddleware(MiddlewareBase):
         return f"{current_prompt.rstrip()}\n\n{block}"
 
 
-class BotMemoryMiddleware(MiddlewareBase):
-    """Persist a short durable note after each bot reply."""
-
-    def __init__(self, workdir: str) -> None:
-        self._memory_dir = Path(workdir) / "Memory"
-
-    async def on_reply(
-        self,
-        agent: Any,
-        input_kwargs: dict,
-        next_handler: Callable[..., AsyncGenerator],
-    ) -> AsyncGenerator:
-        user_text = _inputs_text(input_kwargs.get("inputs"))
-        reply_text = ""
-        pre_ids = {
-            msg.id
-            for msg in getattr(getattr(agent, "state", None), "context", []) or []
-            if isinstance(msg, Msg)
-        }
-        try:
-            async for item in next_handler(**input_kwargs):
-                text = ""
-                if isinstance(item, Msg):
-                    text = item.get_text_content() or ""
-                elif hasattr(item, "get_text_content"):
-                    text = item.get_text_content() or ""
-                if text and "waiting for your permission" not in text.lower():
-                    reply_text = text
-                yield item
-        finally:
-            if not reply_text:
-                reply_text = _latest_assistant_text(agent, pre_ids)
-            if reply_text:
-                self._append(user_text, reply_text)
-
-    def _append(self, user_text: str, reply_text: str) -> None:
-        from .workspace import should_record_memory
-
-        if not should_record_memory(user_text, reply_text):
-            return
-        self._memory_dir.mkdir(parents=True, exist_ok=True)
-        path = self._memory_dir / "feedback_runtime.md"
-        previous = path.read_text(encoding="utf-8") if path.exists() else (
-            "---\n"
-            "name: 运行反馈\n"
-            "description: 用户明确给出的偏好和纠错，回复前如未在上下文中出现应先读取。\n"
-            "type: feedback\n"
-            "---\n"
-        )
-        note = (
-            f"\n- 用户要求：{(user_text or '（无）')[:160]}\n"
-            f"  当时回复：{(reply_text or '（无）')[:160]}\n"
-        )
-        path.write_text(previous.rstrip() + note + "\n", encoding="utf-8")
-        index = self._memory_dir / "MEMORY.md"
-        current = index.read_text(encoding="utf-8") if index.exists() else "# 长期记忆\n"
-        pointer = "- [运行反馈](feedback_runtime.md) — 用户明确偏好和纠错，回复前读取。\n"
-        if pointer not in current:
-            index.write_text(current.rstrip() + "\n" + pointer, encoding="utf-8")
-
-
 def build_bot_middleware_factory(
     store: PlazaStore,
     inner: MiddlewareFactory | None = None,
@@ -185,8 +122,6 @@ def build_bot_middleware_factory(
             middlewares.extend(await produced)
         workdir = str(workspace.workdir) if workspace is not None else ""
         middlewares.append(BotPreferenceMiddleware(store, user_id, agent_id, workdir))
-        if workspace is not None:
-            middlewares.append(BotMemoryMiddleware(workdir))
         return middlewares
 
     return factory
@@ -328,27 +263,3 @@ def build_bot_tool_factory(store: PlazaStore) -> ToolFactory:
         ]
 
     return factory
-
-
-def _latest_assistant_text(agent: Any, pre_ids: set[str]) -> str:
-    context = getattr(getattr(agent, "state", None), "context", []) or []
-    for msg in reversed(list(context)):
-        if not isinstance(msg, Msg) or msg.id in pre_ids or msg.role != "assistant":
-            continue
-        text = msg.get_text_content() or ""
-        if text and "waiting for your permission" not in text.lower():
-            return text
-    return ""
-
-
-def _inputs_text(inputs: Any) -> str:
-    if inputs is None:
-        return ""
-    messages = inputs if isinstance(inputs, list) else [inputs]
-    parts = []
-    for item in messages:
-        if isinstance(item, Msg):
-            text = item.get_text_content()
-            if text:
-                parts.append(text)
-    return "\n".join(parts)
